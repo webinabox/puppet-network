@@ -40,7 +40,7 @@
 #   Provide an alternative custom template to use for configuration of:
 #   - On Debian: file fragments in /etc/network/interfaces
 #   - On RedHat: files /etc/sysconfig/network-scripts/ifcfg-${name}
-#   You can copy and adapt network/templates/interface/${::osfamily}.erb
+#   You can copy and adapt network/templates/interface/${facts['os']['family']}.erb
 #
 # [*restart_all_nic*]
 #   Boolean. Default: true
@@ -49,7 +49,7 @@
 #   - If false, will only start/restart this specific interface
 #
 # [*reload_command*]
-#   String. Default: $::operatingsystem ? {'CumulusLinux' => 'ifreload -a',
+#   String. Default: $facts['os']['name'] ? {'CumulusLinux' => 'ifreload -a',
 #                                          default        => "ifdown ${interface}; ifup ${interface}",
 #                                         }
 #   Defines the command(s) that will be used to reload a nic when restart_all_nic
@@ -272,14 +272,14 @@ define network::interface (
 
   $enable                = true,
   $ensure                = 'present',
-  $template              = "network/interface/${::osfamily}.erb",
+  $template              = "network/interface/${facts['os']['family']}.erb",
   $options               = undef,
   $options_extra_redhat  = undef,
   $options_extra_debian  = undef,
   $options_extra_suse    = undef,
   $interface             = $name,
-  $restart_all_nic = $::osfamily ? {
-    'RedHat' => $::operatingsystemmajrelease ? {
+  $restart_all_nic = $facts['os']['family'] ? {
+    'RedHat' => $facts['os']['release']['major'] ? {
       '8'     => false,
       default => true,
     },
@@ -513,38 +513,44 @@ define network::interface (
 
   include ::network
 
-  validate_re($ensure, '^(present|absent)$', "Ensure can only be present or absent (to add or remove an interface). Current value: ${ensure}")
-  validate_bool($auto)
-  validate_bool($enable)
-  validate_bool($restart_all_nic)
+  unless $ensure =~ Pattern[/^(present|absent)$/] {
+    fail("Ensure can only be present or absent (to add or remove an interface). Current value: ${ensure}")
+  }
+  assert_type(Boolean, $auto)
+  assert_type(Boolean, $enable)
+  assert_type(Boolean, $restart_all_nic)
 
-  validate_array($up)
-  validate_array($pre_up)
-  validate_array($down)
-  validate_array($pre_down)
-  validate_array($slaves)
-  validate_array($bond_slaves)
-  validate_array($bridge_ports)
-  validate_array($wpa_key_mgmt)
-  validate_array($wpa_group)
-  validate_array($wpa_pairwise)
-  validate_array($wpa_auth_alg)
-  validate_array($wpa_proto)
+  assert_type(Array, $up)
+  assert_type(Array, $pre_up)
+  assert_type(Array, $down)
+  assert_type(Array, $pre_down)
+  assert_type(Array, $slaves)
+  assert_type(Array, $bond_slaves)
+  assert_type(Array, $bridge_ports)
+  assert_type(Array, $wpa_key_mgmt)
+  assert_type(Array, $wpa_group)
+  assert_type(Array, $wpa_pairwise)
+  assert_type(Array, $wpa_auth_alg)
+  assert_type(Array, $wpa_proto)
 
   # $subchannels is only valid for zLinux/SystemZ/s390x.
-  if $::architecture == 's390x' {
-    validate_array($subchannels)
-    validate_re($nettype, '^(qeth|lcs|ctc)$', "${name}::\$nettype may be 'qeth', 'lcs' or 'ctc' only and is set to <${nettype}>.")
+  if $facts['os']['architecture'] == 's390x' {
+    assert_type(Array, $subchannels)
+    unless $nettype =~ Pattern[/^(qeth|lcs|ctc)$/] {
+      fail("${name}::\$nettype may be 'qeth', 'lcs' or 'ctc' only and is set to <${nettype}>.")
+    }
     # Different parameters required for RHEL6 and RHEL7
-    if $::operatingsystemmajrelease =~ /^7|^8/ {
-      validate_string($zlinux_options)
+    if $facts['os']['release']['major'] =~ /^7|^8/ {
+      assert_type(Optional[String], $zlinux_options)
     } else {
-      validate_re($layer2, '^0|1$', "${name}::\$layer2 must be 1 or 0 and is to <${layer2}>.")
+      unless $layer2 =~ Pattern[/^0|1$/] {
+        fail("${name}::\$layer2 must be 1 or 0 and is to <${layer2}>.")
+      }
     }
   }
-  if $::osfamily == 'RedHat' {
+  if $facts['os']['family'] == 'RedHat' {
     if $iprule != undef {
-      validate_array($iprule)
+      assert_type(Array, $iprule)
     }
   }
   if $arp != undef and ! ($arp in ['yes', 'no']) {
@@ -567,7 +573,7 @@ define network::interface (
     fail('send_gratuitous_arp must be one of: undef, yes, no')
   }
 
-  if $::osfamily != 'RedHat' and ($type == 'InfiniBand' or $connected_mode) {
+  if $facts['os']['family'] != 'RedHat' and ($type == 'InfiniBand' or $connected_mode) {
     fail('InfiniBand parameters are supported only for RedHat family.')
   }
 
@@ -614,7 +620,7 @@ define network::interface (
   }
 
   # Redhat and Suse specific
-  if $::operatingsystem == 'SLES' and versioncmp($::operatingsystemrelease, '12') >= 0 {
+  if $facts['os']['name'] == 'SLES' and versioncmp($facts['os']['release']['full'], '12') >= 0 {
     $bootproto_false = 'static'
   } else {
     $bootproto_false = 'none'
@@ -680,9 +686,9 @@ define network::interface (
 
   # Resources
   $real_reload_command = $reload_command ? {
-    undef => $::operatingsystem ? {
+    undef => $facts['os']['name'] ? {
         'CumulusLinux' => 'ifreload -a',
-        'RedHat'       => $::operatingsystemmajrelease ? {
+        'RedHat'       => $facts['os']['release']['major'] ? {
           '8'     => "/usr/bin/nmcli con reload ; /usr/bin/nmcli device reapply ${interface}",
           default => "ifdown ${interface} --force ; ifup ${interface}",
         },
@@ -690,7 +696,7 @@ define network::interface (
       },
     default => $reload_command,
   }
-  if $restart_all_nic == false and $::kernel == 'Linux' {
+  if $restart_all_nic == false and $facts['kernel'] == 'Linux' {
     exec { "network_restart_${name}":
       command     => $real_reload_command,
       path        => '/sbin:/bin:/usr/sbin:/usr/bin',
@@ -701,11 +707,11 @@ define network::interface (
     $network_notify = $network::manage_config_file_notify
   }
 
-  case $::osfamily {
+  case $facts['os']['family'] {
 
     'Debian': {
       if $vlan_raw_device {
-        if versioncmp('9.0', $::operatingsystemrelease) >= 0
+        if versioncmp('9.0', $facts['os']['release']['full']) >= 0
         and !defined(Package['vlan']) {
           package { 'vlan':
             ensure => 'present',
@@ -722,7 +728,7 @@ define network::interface (
             group  => 'root',
           }
         }
-        if $::operatingsystem == 'CumulusLinux' {
+        if $facts['os']['name'] == 'CumulusLinux' {
           file { "interface-${name}":
             ensure  => $ensure,
             path    => "/etc/network/interfaces.d/${name}",
@@ -789,7 +795,7 @@ define network::interface (
     }
 
     'RedHat': {
-      if versioncmp($::operatingsystemmajrelease, '8') >= 0 {
+      if versioncmp($facts['os']['release']['major'], '8') >= 0 {
         if ! defined(Service['NetworkManager']) {
           service { 'NetworkManager':
             ensure => running,
@@ -838,7 +844,7 @@ define network::interface (
     }
 
     'Solaris': {
-      if $::operatingsystemrelease == '5.11' {
+      if $facts['os']['release']['full'] == '5.11' {
         if ! defined(Service['svc:/network/physical:nwam']) {
           service { 'svc:/network/physical:nwam':
             ensure => stopped,
@@ -851,7 +857,7 @@ define network::interface (
           }
         }
       }
-      case $::operatingsystemmajrelease {
+      case $facts['os']['release']['major'] {
         '11','5': {
           if $enable_dhcp {
             $create_ip_command = "ipadm create-addr -T dhcp ${title}/dhcp"
@@ -879,10 +885,10 @@ define network::interface (
         require => Exec["create ipaddr ${title}"],
         tag     => 'solaris',
       }
-      host { $::fqdn:
+      host { $facts['networking']['fqdn']:
         ensure       => present,
         ip           => $ipaddress,
-        host_aliases => [$::hostname],
+        host_aliases => [$facts['networking']['hostname']],
         require      => File["hostname iface ${title}"],
       }
       if ! defined(Service['svc:/network/physical:default']) {
@@ -898,7 +904,7 @@ define network::interface (
     }
 
     default: {
-      alert("${::operatingsystem} not supported. No changes done here.")
+      alert("${facts['os']['name']} not supported. No changes done here.")
     }
 
   }
